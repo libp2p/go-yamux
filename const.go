@@ -106,6 +106,9 @@ var (
 	// ErrReceiveWindowExceeded indicates the window was exceeded
 	ErrRecvWindowExceeded = &Error{msg: "recv window exceeded"}
 
+	// ErrSendWindowOverflow indicates a window update would grow the send window past 2^32-1
+	ErrSendWindowOverflow = &Error{msg: "send window overflow"}
+
 	// ErrTimeout is used when we reach an IO deadline
 	ErrTimeout = &Error{msg: "i/o deadline reached", timeout: true, temporary: true}
 

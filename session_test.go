@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"math/rand"
 	"net"
 	"reflect"
@@ -1978,4 +1979,31 @@ func TestSessionCloseDeadlock(t *testing.T) {
 		}()
 	}
 	closeWG.Wait()
+}
+
+func TestWindowUpdateOverflow(t *testing.T) {
+	client, server := testClientServerConfig(testConfNoKeepAlive())
+	defer client.Close()
+	defer server.Close()
+
+	stream, err := client.OpenStream(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stream.Close()
+
+	// The window is initialStreamWindow, so this delta would grow it past 2^32-1.
+	hdr := encode(typeWindowUpdate, 0, stream.StreamID(), math.MaxUint32-initialStreamWindow+1)
+	if err := server.sendMsg(hdr, nil, nil, true); err != nil {
+		t.Fatal(err)
+	}
+
+	select {
+	case <-client.CloseChan():
+	case <-time.After(5 * time.Second):
+		t.Fatalf("session not closed, send window %d", atomic.LoadUint32(&stream.sendWindow))
+	}
+	if atomic.LoadUint32(&stream.sendWindow) != initialStreamWindow {
+		t.Fatalf("send window changed to %d", atomic.LoadUint32(&stream.sendWindow))
+	}
 }

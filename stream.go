@@ -457,12 +457,23 @@ func (s *Stream) notifyWaiting() {
 	asyncNotify(s.sendNotifyCh)
 }
 
-// incrSendWindow updates the size of our send window
-func (s *Stream) incrSendWindow(hdr header, flags uint16) {
+// incrSendWindow updates the size of our send window.
+// It returns ErrSendWindowOverflow if the update would grow the window past 2^32-1.
+func (s *Stream) incrSendWindow(hdr header, flags uint16) error {
 	s.processFlags(hdr, flags)
 	// Increase window, unblock a sender
-	atomic.AddUint32(&s.sendWindow, hdr.Length())
+	delta := hdr.Length()
+	for {
+		window := atomic.LoadUint32(&s.sendWindow)
+		if window > math.MaxUint32-delta {
+			return ErrSendWindowOverflow
+		}
+		if atomic.CompareAndSwapUint32(&s.sendWindow, window, window+delta) {
+			break
+		}
+	}
 	asyncNotify(s.sendNotifyCh)
+	return nil
 }
 
 // readData is used to handle a data frame

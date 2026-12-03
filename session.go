@@ -779,7 +779,12 @@ func (s *Session) handleStreamMessage(hdr header) error {
 
 	// Check if this is a window update
 	if hdr.MsgType() == typeWindowUpdate {
-		stream.incrSendWindow(hdr, flags)
+		if err := stream.incrSendWindow(hdr, flags); err != nil {
+			if sendErr := s.sendMsg(s.goAway(goAwayProtoErr), nil, nil, false); sendErr != nil && sendErr != errSendLoopDone {
+				s.logger.Printf("[WARN] yamux: failed to send go away: %v", sendErr)
+			}
+			return err
+		}
 		return nil
 	}
 
