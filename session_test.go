@@ -1209,7 +1209,15 @@ func TestSession_WindowUpdateWriteDuringRead(t *testing.T) {
 }
 
 func TestSession_PartialReadWindowUpdate(t *testing.T) {
-	client, server := testClientServerConfig(testConfNoKeepAlive())
+	t.Run("fixed", func(t *testing.T) { testPartialReadWindowUpdate(t, initialStreamWindow) })
+	t.Run("doubled", func(t *testing.T) { testPartialReadWindowUpdate(t, 2*initialStreamWindow) })
+	t.Run("capped", func(t *testing.T) { testPartialReadWindowUpdate(t, 5*initialStreamWindow/4) })
+}
+
+func testPartialReadWindowUpdate(t *testing.T, maxWindow uint32) {
+	conf := testConfNoKeepAlive()
+	conf.MaxStreamWindowSize = maxWindow
+	client, server := testClientServerConfig(conf)
 	defer client.Close()
 	defer server.Close()
 
@@ -1260,27 +1268,21 @@ func TestSession_PartialReadWindowUpdate(t *testing.T) {
 
 	wg.Wait()
 
+	// Make the first update eligible for growth regardless of the pipe's RTT.
+	atomic.StoreInt64(&client.rtt, int64(time.Hour))
 	_, err = io.ReadFull(stream, make([]byte, flood/2))
 	if err != nil {
 		t.Fatal(err)
 	}
+	require.Equal(t, maxWindow, stream.recvWindow)
 
-	var (
-		expWithoutWindowIncrease = uint32(flood / 2)
-		expWithWindowIncrease    = uint32(flood)
-		sendWindow               uint32
-	)
+	// The FIN follows the window update, so EOF means the writer processed it.
+	require.NoError(t, stream.CloseWrite())
+	_, err = wr.Read(make([]byte, 1))
+	require.ErrorIs(t, err, io.EOF)
 
-	// This test is racy. Wait a short period, then longer and longer. At
-	// most ~1s.
-	for i := 1; i < 15; i++ {
-		time.Sleep(time.Duration(i*i) * time.Millisecond)
-		sendWindow = atomic.LoadUint32(&wr.sendWindow)
-		if sendWindow == expWithoutWindowIncrease || sendWindow == expWithWindowIncrease {
-			return
-		}
-	}
-	t.Errorf("sendWindow: exp=%d or %d, got=%d", expWithoutWindowIncrease, expWithWindowIncrease, sendWindow)
+	// Only the unread half of the original window still uses credit.
+	require.Equal(t, maxWindow-uint32(flood/2), atomic.LoadUint32(&wr.sendWindow))
 }
 
 // func TestSession_WindowAutoSizing(t *testing.T) {

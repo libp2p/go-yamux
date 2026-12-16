@@ -234,7 +234,9 @@ func (s *Stream) sendWindowUpdate(deadline <-chan struct{}) error {
 			grow := recvWindow - s.recvWindow
 			if err := s.memorySpan.ReserveMemory(int(grow), 128); err == nil {
 				s.recvWindow = recvWindow
-				_, delta = s.recvBuf.GrowTo(s.recvWindow, true)
+				// Preserve credit for bytes read before growing the window.
+				_, extra := s.recvBuf.GrowTo(s.recvWindow, true)
+				delta += extra
 			}
 		}
 	}
