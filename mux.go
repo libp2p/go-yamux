@@ -89,10 +89,10 @@ func VerifyConfig(config *Config) error {
 	if config.AcceptBacklog <= 0 {
 		return fmt.Errorf("backlog must be positive")
 	}
-	if config.EnableKeepAlive && config.KeepAliveInterval == 0 {
+	if config.EnableKeepAlive && config.KeepAliveInterval <= 0 {
 		return fmt.Errorf("keep-alive interval must be positive")
 	}
-	if config.MeasureRTTInterval == 0 {
+	if config.MeasureRTTInterval <= 0 {
 		return fmt.Errorf("measure-rtt interval must be positive")
 	}
 
