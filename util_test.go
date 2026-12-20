@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"io"
 	"testing"
+	"time"
 )
 
 func TestAsyncSendErr(t *testing.T) {
@@ -105,4 +106,18 @@ func TestSegmentedBuffer(t *testing.T) {
 		t.Fatal("should have grown when below half, even with reserved space")
 	}
 	assert(1, 99)
+}
+
+func TestVerifyConfigNegativeIntervals(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.KeepAliveInterval = -1 * time.Second
+	if err := VerifyConfig(cfg); err == nil {
+		t.Fatal("expected error for negative KeepAliveInterval")
+	}
+
+	cfg2 := DefaultConfig()
+	cfg2.MeasureRTTInterval = -1 * time.Second
+	if err := VerifyConfig(cfg2); err == nil {
+		t.Fatal("expected error for negative MeasureRTTInterval")
+	}
 }
