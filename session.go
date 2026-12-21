@@ -522,6 +522,18 @@ func (s *Session) sendMsg(hdr header, body []byte, deadline <-chan struct{}, wai
 	copy(buf[:headerSize], hdr[:])
 	copy(buf[headerSize:], body)
 
+	// The queue usually has room. Skip the select below, which has to lock all
+	// of its channels.
+	select {
+	case <-s.sendDoneCh:
+	default:
+		select {
+		case s.sendCh <- buf:
+			return nil
+		default:
+		}
+	}
+
 	select {
 	case <-s.shutdownCh:
 		pool.Put(buf)

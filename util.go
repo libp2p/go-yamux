@@ -80,7 +80,7 @@ type segmentedBuffer struct {
 
 // NewSegmentedBuffer allocates a ring buffer.
 func newSegmentedBuffer(initialCapacity uint32) segmentedBuffer {
-	return segmentedBuffer{cap: initialCapacity, b: make([][]byte, 0, 16)}
+	return segmentedBuffer{cap: initialCapacity, b: make([][]byte, 0, 4)}
 }
 
 // Len is the amount of data in the receive buffer.
