@@ -522,6 +522,18 @@ func (s *Session) sendMsg(hdr header, body []byte, deadline <-chan struct{}, wai
 	copy(buf[:headerSize], hdr[:])
 	copy(buf[headerSize:], body)
 
+	// The queue usually has room. Skip the select below, which has to lock all
+	// of its channels.
+	select {
+	case <-s.sendDoneCh:
+	default:
+		select {
+		case s.sendCh <- buf:
+			return nil
+		default:
+		}
+	}
+
 	select {
 	case <-s.shutdownCh:
 		pool.Put(buf)
@@ -590,25 +602,13 @@ func (s *Session) sendLoop() (err error) {
 		return nil
 	}
 
-	writer := s.conn
-
-	// FIXME: https://github.com/libp2p/go-libp2p/issues/644
-	// Write coalescing is disabled for now.
-
-	// writer := pool.Writer{W: s.conn}
-
-	// var writeTimeout *time.Timer
-	// var writeTimeoutCh <-chan time.Time
-	// if s.config.WriteCoalesceDelay > 0 {
-	//	writeTimeout = time.NewTimer(s.config.WriteCoalesceDelay)
-	//	defer writeTimeout.Stop()
-
-	//	writeTimeoutCh = writeTimeout.C
-	// } else {
-	//	ch := make(chan time.Time)
-	//	close(ch)
-	//	writeTimeoutCh = ch
-	// }
+	// pending is a frame that was dequeued but did not fit in the last batch.
+	var pending []byte
+	defer func() {
+		if pending != nil {
+			pool.Put(pending)
+		}
+	}()
 
 	for {
 		// yield after processing the last message, if we've shutdown.
@@ -631,6 +631,10 @@ func (s *Session) sendLoop() (err error) {
 			hdr := encode(typePing, flagACK, 0, pingID)
 			copy(buf, hdr[:])
 		default:
+			if pending != nil {
+				buf, pending = pending, nil
+				break
+			}
 			// Then send normal data.
 			select {
 			case buf = <-s.sendCh:
@@ -644,30 +648,11 @@ func (s *Session) sendLoop() (err error) {
 				copy(buf, hdr[:])
 			case <-s.shutdownCh:
 				return nil
-				// default:
-				//	select {
-				//	case buf = <-s.sendCh:
-				//	case <-s.shutdownCh:
-				//		return nil
-				//	case <-writeTimeoutCh:
-				//		if err := writer.Flush(); err != nil {
-				//			if os.IsTimeout(err) {
-				//				err = ErrConnectionWriteTimeout
-				//			}
-				//			return err
-				//		}
-
-				//		select {
-				//		case buf = <-s.sendCh:
-				//		case <-s.shutdownCh:
-				//			return nil
-				//		}
-
-				//		if writeTimeout != nil {
-				//			writeTimeout.Reset(s.config.WriteCoalesceDelay)
-				//		}
-				//	}
 			}
+		}
+
+		if pending == nil {
+			buf, pending = s.coalesce(buf)
 		}
 
 		if err := extendWriteDeadline(); err != nil {
@@ -675,7 +660,7 @@ func (s *Session) sendLoop() (err error) {
 			return err
 		}
 
-		_, err := writer.Write(buf)
+		_, err := s.conn.Write(buf)
 		pool.Put(buf)
 
 		if err != nil {
@@ -703,6 +688,36 @@ var (
 		typeGoAway:       (*Session).handleGoAway,
 	}
 )
+
+// coalesce appends frames that are already queued to buf, so that they share a
+// single write to the underlying connection. It never waits for more frames.
+// If it dequeues a frame that doesn't fit, it returns it as pending.
+func (s *Session) coalesce(buf []byte) (batch, pending []byte) {
+	// The size of a full frame is already a size that suits the connection.
+	limit := int(s.config.MaxMessageSize)
+	batch = buf
+	for len(batch) < limit {
+		var next []byte
+		select {
+		case next = <-s.sendCh:
+		default:
+			return batch, nil
+		}
+		if len(batch)+len(next) > limit {
+			return batch, next
+		}
+		if size := len(batch) + len(next); cap(batch) < size {
+			// Most batches are a few small frames, so don't go straight to limit.
+			grown := pool.Get(int(min(uint32(max(4*size, 1024)), uint32(limit))))
+			n := copy(grown, batch)
+			pool.Put(batch)
+			batch = grown[:n]
+		}
+		batch = append(batch, next...)
+		pool.Put(next)
+	}
+	return batch, nil
+}
 
 // recvLoop continues to receive data until a fatal error is encountered
 func (s *Session) recvLoop() (err error) {
